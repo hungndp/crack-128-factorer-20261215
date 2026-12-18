@@ -15,9 +15,14 @@ stage: direct trial division to 100, one primorial gcd for the primes in
 (100, 1000], perfect-square/cube checks, deterministic Miller-Rabin for
 < 2^64 (the proven 7-base set), a Bernstein-style batch gcd that strips
 every prime factor up to 100000 from all remaining composites at once,
-and, for the hard semiprimes, Pollard p-1 stage-1 chunks (exponents
-evaluated by C `pow`) interleaved with resumable Pollard rho (Brent's
-cycle search, batched gcd, accumulator reduced every 4 steps). Output is fully deterministic.
+and, for the hard semiprimes, a grouped splitter: composites are
+processed in coprime groups of four sharing one walk modulo the product
+of their remainders (CRT-combined), so Pollard p-1 stage-1 chunks
+(exponents evaluated by C `pow`, to B = 4000), p-1 stage-2 prime
+segments (to q = 60000, gap-power walk with batched gcd) and Brent rho
+bursts (batched gcd, accumulator reduced every 4 steps) each cost about
+2.7x one number for four. Rounds alternate cheap segments with doubling
+rho bursts and regroup the survivors. Output is fully deterministic.
 
 Run it with:
 

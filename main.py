@@ -10,11 +10,14 @@ Pipeline (all deterministic, stdlib only):
      (1000, 100000], so every small factor in that range is found for the
      whole test at once (Bernstein-style batch gcd).  With only a few
      composites a single primorial gcd up to 10000 per number is cheaper.
-  4. Whatever is still composite is split by Pollard p-1 stage-1 chunks
-     (exponents evaluated by C pow) interleaved with resumable Pollard
-     rho (Brent cycle search, batched gcd 256, q reduced every 4 steps),
-     restarting rho with the next polynomial constant if a run runs far
-     past its expected length.
+  4. Whatever is still composite goes to a grouped splitter: items are
+     processed in coprime groups of 4 sharing one walk modulo the
+     product of their remainders (CRT-combined), so Pollard p-1 stage-1
+     chunks (C pow, to B = 4000), p-1 stage-2 prime segments (to
+     q = 60000, gap-power walk with batched gcd) and Brent rho bursts
+     (batched gcd 256, q reduced every 4 steps) each cost ~2.7x one
+     number for four.  Rounds alternate cheap segments with doubling
+     rho bursts; survivors are regrouped between rounds.
 """
 
 import os
@@ -40,17 +43,15 @@ _GAPS = "02030105010305010501030902010203030403030b01050405030304060203030103060
 # Deterministic Miller-Rabin bases for n < 2^64.
 _BASES = (2, 325, 9375, 28178, 450775, 9780504, 1795265022)
 # Pollard p-1 stage-1 exponents: product of prime powers p^k <= B for
-# primes in each successive range, B = 100, 500, 1500, 4000, 8000,
-# 14000, 20000.  pow() evaluates these in C, far cheaper per bit than
-# a Python rho iteration, and ord_p(2) dividing the exponent finds p.
+# primes in each successive range, B = 100, 500, 1500, 4000 (stage 2
+# then walks single primes to 60000).  pow() evaluates these in C, far
+# cheaper per bit than a Python rho iteration, and ord_p(2) dividing
+# the exponent finds p.
 _PM1 = [int(h, 16) for h in (
     'cce3c7d6c0f418730ed656fd0b0ed388c0',  # primes in (1, 100] prime powers
     'e592b4ae37fed3fd614400b6bbd57e459ca9cb30b70dd299ad9fa698f5430755bb06e8e572b3ac8251ea5bd431d50e71ff1ea3df6217a5c7acea8047a2248a1a98361c9c6856f',  # primes in (100, 500] prime powers
     '1b9c6514c5cb9e8b31029cae0c5e358d7daaf9edc3d8541cfd42cd0862a93e08447a5b8de8c5d434b6c5e07bb1c784b0c6b968cdccdba3e263aeeb224e596c8af35ee267f3be66f7741be8037c25d3ae056152c1f581346664791396cf62cbff417b52c2a431800e0c45aa856df510f6f619c46af42b562bb85a0bf964649e0772672f03e0da7628d84264f88668100d70172d50f359714a29c7becccaf73586383d3e3a200fb7efb1fba0463a14a54ca2c29',  # primes in (500, 1500] prime powers
     '23e42bdb128adf25e27898fe63a8eb99f159e7346c24c3f348de21e5f325fac91bf9a43b393a25f7291cefd63171e53123f167feadce43f393885418a9b159d532173fd9942ce26ffea2c38cedc7998d61de666a600112f0ea748ab3ec6ca2f2c5b604791db573ca416127617d268530e80c67146bf6cb04d0a243da412533468f6cf9b4030246fab52fac0eaf11073341900b505eb20bc02d18ad076942c971f536d52422f934c0033d3a706c6864a4860beb7067637724205cc0e3133cc3d5a863a7942e81c90f8aed7dfb4f82a71e1584ac272a2a582f07196281f2f11dad3ccd02b7e06059759b7fb6561b5d42828190619d08951ac58ffa6589cae62539ab58e941bc77fe35570ec92dadf2614cc24415db2bff41be6bcf9b747cf9ed1c3d6e2d5271ff910e43174ea7df08a4b2b7b4e08296d169b903abf55e3e0376743eff74e88ae9f2f64f7989925faf44ef06f37578e5548665f530b4699818ff041e30e88147d44a5fc0bfeaa9d3b66b7e705b7f72af804c07ba466268fd12666f239655b5a78c51d80a4a94f26732734995bbabc1c6d187bcd667c844bcb608f3eba8b5787a66ec8e87996a800b99217b1e4f56382620ed1c3411',  # primes in (1500, 4000] prime powers
-    '73630487f0ea0cc1fd6568211fe10c846f04462ef7b0fb6c0265c1e4bbef42c51eacb671944ac54f577d93e943b0a51b5a86ab9a322e9108231284e4b7c9411ed3252998d99d57ec64832269753a01ecfa0cbf28b2fd8003f33682ff2c8cf57615eb09ab52597bbed6f340562693999e6e590c92995de10809230e0d3a6c18c8d8cb4ec9616da7673d848b69b0566b1cabc5fa9f9afb1f45252becc8a7d6170af6f4089b1a2cfd2af1c9db0718f32a69f207da2b1ef37cd979ff0d85a79a1fdddb32a724687dbfa671e7ef37e2a5393c71c3df60b18f91060062c840b874a66de7a3376c019e16f1ec3b3cd9123a5b328b0253cf968ea740b00c6ddf5aabe20ef1f2a22939787eba719d50c904f547e44ba449cc6335a660702c68c6bbd9c4e9db5d919dc054bb7b84077d6922d9cf1419d580f2a8826c613374789837086ff4ace6ff9822eb8196e2166f259dbac3db223d62c4d2422fe79cf748de22f463595e4c2646117aed8ea5b91123c3fde441280c98b301c3d81f15f03aa0537f472c018355b69077f21ec0d3a21b609e97aa20e10876196699bc455ae6e8ef78cccb1793fdd9bfdc8c9906b3bd7e09f724d8702540e882eda6690f66e520e864ea8779d574486afa878a0c56a20c1343964cdf5b3bb7eeac0cae136f17dbf93196f3037ec789768ffe4d40a47747a02f883c57af3e059ad52af2d409f167608a81bf47f3d52cb2a618051ec0c799f1de70f6d334f51ec963690ef8809120f5c886c1e545a728e1ff625467322a03d435541c1286546282050276020bc3c25db4af23bbf2fc6ebc277ec9913b7a0d890c9c9ac88e0df0cb7fea13696a8444af39f619fe5de4fe772ab5b5454156d7953568eebbc11810e95b5b3539cc45a0b7174bbd073e92fc8b5935baac934a144604870b56a39494f5abf2c5da13134e449847839768e3851684f4d0f185f08c53e51623c6f7fe9b2e94b43774f2eccc550064ed64e62880e598be48f93cff',  # primes in (4000, 8000] prime powers
-    '1c845eb3f197355d07f57540e696d6ebc1dd3f1203f940f7bbe41d36745103c551a03c19475516a463c0889d8183e2b52599e19e8b828c02f8275ae2f054ad9a4dea0bba8be06a4c03e51baf659a778a0572a2c1e7082a59fa35fff18321bd6bd683d6689ff6651e3f391f094fe8bfb8ca493277ab5ea35e4bf3610ceb0131a25b2fe89b868868d55a44a0e07799d4dd5124e21f7bd374724ad807a60807976b9078dc5e47d6474d7bc0dd5dc7c77417491927a45a69a36fa0c062566174eae58fccc96bac25f101223f85c1445520ffbcadbd3b78b1c1e9821e577a2412ebc9e34cad716276c44acada01d87ed8d338fee59144e131f91b4ec7b93a2b8b75997bc9254220df06fca47d810827d74394a41bfe3a0da1bbe5023cdebda35af40f2602dae68bc63ae681009b8bebf2ff78c3dfce6acb4b5a3dd23a3e5c71aa3e073eabb6004f946094d79435541fd390e49cd3eb3a811b67ec7a9a00e895269f61e75fb943ca279e819020a9c2af24b2d50a6df0d7804393f665f8603603f2721c8ddebe704626504608d144e23a5a7333f7571064a3209cf8d01254665ac0d9edc972b04ced003aa9a8515104c194dafa0861bd21e05e7c4695c5de19b92a810732a875b747046c89f03d62c87005e841312da74adc66cf1e42f0c21f23b3cfef2c486fd09c327c6b4b10307e01b52e3def97111cf69f2e74aad37c0d92417e1b5adaf40924662c6c44e82d50a955a5a1d88815a8b68cec7119ca4bcd162c21d1a14e12d5931fb412b4b27f9a8a04bd219bfa0d76c2c7c13a1a5d3c3cd7bd2c46d3b05a3a8660935c7d66d290f2273d2cd29795b2989d1667b271120bc3cb6c450ae750da9f6240bf65bed290ddf957f08ca312260c12bd1b5c39e23ddd20d8a291cf6923830de7fce9e7d4dc1cd43560e7cf581d534a84dc805738bbc30381bff3b69a0bdc7c60cf80bbae75f601527f88ae91e2bfeb0810d7e507021b1f8e9e9a1d31f9c1d65cde5221431e3e5a3b9ee8181511c5be15b3a13e6bbb1a361ce36879e8555d2f4c4652cbc7bdfd13113ea432c445c3157c97def0ede617ac341cd0e3b275bf668f5ea97515f73644cb163efd8a643b9df800cb79c03558b776fb4648f86ccbb80231949f9000363105c093128dcca38c02a39545b330aa82940e6c090b76dd7ce13741f9356f1c477ebc143dea70bde846c18162d6aa04185055262c0fa49272a736e717484de9954205eafe48bb958342dd54f1f14e2580791308387191dc3823941d17aa8e55a895aeca08901fd32e09ef14725410054fb5307310163869d00f593f097bf0c99f520bf0ca9d195f7be2ce8201408c072ec143fcafcdcb4bdc2c9e8334ede1f2548662b4436d4b26946eccdbeeb56bda5355fa996506041dfbabd44792e66b390de793c5957be8de00bc3d5cb508c747389a2dd046e888132880aa6ee45709a9fef6d75eee99280085f164e15c5213388e1ea805f2e257c9f0fcb58ec9b6aafbb1538dc7a343a2db02d226f1',  # primes in (8000, 14000] prime powers
-    '6b78d9bcb0f049c167b9ebb8d17a8e6e0ffd9ed9d785fc20e15f8da7805143fcf902f40471836c6da84e80bb0cc7e623ba4306586c01de7b1267dce934830b50d90e9ca8c2b8aebc5a8fd64c30a8f3b9f71efa10707d917eaae1f6d4edd95689113de1a1fd57853efd41d0292b5899751d2b3fda5c6c1940cdbd143aa9efa9a19b6e5a198f0c262508bb8f654ca5eec6af547a20432d8b1c13f775d78a5d48d9b3270c971a446c5f900a32010dca88ed6750c3e7847238979a5a087af9e3a3a5ece21bfc7b7a38831e809d8a05f31ffd443692ae6ff05081ab1e3ace32b5f9ac8d175adf9b0330200636c511d7a8fd018bd88806ee679b0ee2ac0922883cc7e858a1e04154350e2b34d7a64c52d7e5271258a408941ea69ae865c6e770b49dff5ac3cccb9abe1926fda95e6c67b47acfa9da1e7d1d0c2595b0c1f999e12b66b7df5c028aad44480f8238cc10168fb777d08cbd5b4ec3f2be9d4f635ca8904524e3188912730b90546af3e98d7c798e941bd773e1c548dd0aba960362e30c2485eaf8ce796c1aae9cc8c3d155d59902087a17e3e82b2c6f68fb2edfbf14fb908eb7a5d7e0012c03c81085d0cc76fd6f7c8df7168453f6483670193e3f1b6c2b201fea748bc5f9c830fceb65b1ed3d8b758476a64ce016e808b0fe0d7fea08fe44e508b2a20a3d090b15fcd3708a58913b0ddde7c81d9a5ca917357b94b0dbc9a6acf110992676cbe1bce497efec60bc466ff61de1699d4c4e9c41f0dfb2f3d58c3c3d70cd03c43bc8a32cf40cfc4b932ba804f1d27c34b615a82d8e03c7a1d37d7f6deb8e32378e3c91ec69dfe205938f7696112dccbce9a37e5973fe672664ff6c462bc1839ffe24122e4cf853124805d76eda1396d5f5f89d198f92095ee9b44a8b75341e48f398eff2ad57a7bd7665123fb8f473d6ad1b65d77e7aa02858f075e2eb4d4b7d17de7c645816d7f3ba280c376457ef26e97c29b817aaf7160b19c7eb8d423234dc469521b777dca372caa76d044eca45f252c05ba13dfaf15973fe43e25a20be0642f4d8bf45e3d91602bda131bbd6e6223255d8bd0f1e42d780dfe0d298fdc06bd14551cf4ea8c080076e705ec01c1952f0d06e6a8dbe785dd78b9e90c9d8aa7fac0bef0abcb92cf72376592e1e6a2ebd9b3e000168e4e5ec8a9afa735121a93912b0fb791c7a9a89f706b028bd560df75ace751e0dc6f06c174e6de41b42f8a9a0e1c40d83267051e20f1e5adecf2b801cf9723e2d72b7fe5be34714a568d8517cc534130028b6032d287739c57cea00ee21a3ade6c50b7b65bbbf9d74b1036a92bb61954440c577a551bd6cd3f21c97a0b428ecf0fcab6bcb99d58e4f532b6b16face7775cbac15492baf30625ad38adefdc78d0bdad5e0f54e237054be4a4ac0d5c441204f577b90684fad78adcb0b0d795ae57a25c776d338aa82154f4dac6dc31a65682547b3614d11c91eec1880ea7c2f164e053f8d32c6c9a218ef0d29e20b7cdf7d3aa75b',  # primes in (14000, 20000] prime powers
 )]
 
 
@@ -88,118 +89,26 @@ def _is_prime(n):
     return True
 
 
-def _rho_gen(n):
-    """Brent rho as a generator: yields at gcd-batch / advance-block
-    boundaries so the caller can interleave Pollard p-1 chunks and
-    resume the same walk; returns one nontrivial factor of n.
-    q is reduced mod n only every 4 steps (the unreduced product of
-    4 differences is < n^4, and skipping 3 of 4 reductions is a
-    measured ~10% inner-loop win)."""
-    c = 1
-    while True:
-        y = 2
-        r = 1
-        g = 1
-        q = 1
-        ys = 2
-        x = 2
-        while g == 1 and r <= 1 << 18:
-            x = y
-            left = r
-            while left >= 4096:
-                for _ in range(1024):
-                    y = (y * y + c) % n
-                    y = (y * y + c) % n
-                    y = (y * y + c) % n
-                    y = (y * y + c) % n
-                left -= 4096
-                yield
-            for _ in range(left // 4):
-                y = (y * y + c) % n
-                y = (y * y + c) % n
-                y = (y * y + c) % n
-                y = (y * y + c) % n
-            for _ in range(left % 4):
-                y = (y * y + c) % n
-            k = 0
-            while k < r and g == 1:
-                ys = y
-                steps = r - k
-                if steps > 256:
-                    steps = 256
-                for _ in range(steps // 4):
-                    y = (y * y + c) % n
-                    q = q * (x - y)
-                    y = (y * y + c) % n
-                    q = q * (x - y)
-                    y = (y * y + c) % n
-                    q = q * (x - y)
-                    y = (y * y + c) % n
-                    q = q * (x - y) % n
-                for _ in range(steps % 4):
-                    y = (y * y + c) % n
-                    q = q * (x - y) % n
-                g = gcd(q, n)
-                k += 256
-                if g == 1 and k < r:
-                    yield
-            r <<= 1
-        if g == n:
-            g = 1
-            while g == 1:
-                ys = (ys * ys + c) % n
-                g = gcd(x - ys, n)
-        if 1 < g < n:
-            return g
-        c += 1
+class _Item:
+    """One composite remainder needing a split, with p-1 / stage-2 / rho
+    state carried across rounds.  outs: factor lists (one per input
+    number) this remainder belongs to."""
+
+    __slots__ = ("m", "outs", "a", "x2", "y", "r", "dead")
+
+    def __init__(self, m, out):
+        self.m = m
+        self.outs = [out]
+        self.a = 2      # Pollard p-1 accumulator, 2^(stage-1 exponent) mod m
+        self.x2 = None  # stage-2 cursor a^(last prime tried) mod m
+        self.y = 2      # rho walk position
+        self.r = 1      # next Brent block size
+        self.dead = False  # p-1 captured both factors: rho only
 
 
-def _split(n):
-    """One nontrivial factor of composite n: Pollard p-1 chunks
-    (C-speed pow) interleaved with resumable Brent rho bursts.
-    Cheap p-1 first, then rho bursts of growing length between
-    dearer p-1 chunks, so easy factors are not taxed the full
-    p-1 cost and hard ones get it before rho has run long."""
-    bits = n.bit_length()
-    # (p-1 chunks to run, rho yields to allow) per stage; the last
-    # stage runs rho to completion.  Small n: rho alone is fast.
-    if bits < 40:
-        stages = ((2, 4), (3, None))
-    elif bits < 48:
-        stages = ((2, 4), (3, 8), (4, None))
-    else:
-        stages = ((2, 4), (3, 8), (4, 16), (5, 32), (6, 64), (7, None))
-    a = 2
-    chunk = 0
-    gen = None
-    for upto, budget in stages:
-        while chunk < upto:
-            a = pow(a, _PM1[chunk], n)
-            chunk += 1
-            g = gcd(a - 1, n)
-            if 1 < g < n:
-                return g
-            if g == n:  # both factors captured at once; rho it is
-                chunk = len(_PM1)
-                break
-        if gen is None:
-            gen = _rho_gen(n)
-        if budget is None:
-            while True:
-                try:
-                    next(gen)
-                except StopIteration as done:
-                    return done.value
-        for _ in range(budget):
-            try:
-                next(gen)
-            except StopIteration as done:
-                return done.value
-    raise AssertionError("unreachable")
-
-
-def _finish(rem, out):
-    """Append prime factors of rem (no factor <= 1000) to out."""
+def _collect(rem, out, queue):
+    """Append prime factors of rem to out; queue composite remainders
+    (deduped by value in queue dict) for the grouped splitter."""
     stack = [rem]
     while stack:
         m = stack.pop()
@@ -224,10 +133,344 @@ def _finish(rem, out):
                     continue
         if _is_prime(m):
             out.append(m)
+        elif m in queue:
+            queue[m].outs.append(out)
         else:
-            d = _split(m)
-            stack.append(d)
-            stack.append(m // d)
+            queue[m] = _Item(m, out)
+
+
+def _split_item(it, d, queue):
+    m = it.m
+    it.m = 0  # done marker for callers filtering survivors
+    for sub in (d, m // d):
+        for out in it.outs:
+            _collect(sub, out, queue)
+
+
+def _crt(vals, mods):
+    """Combine residues mod pairwise-coprime mods into one residue mod
+    their product (Garner).  Batched pow / stage-2 / rho then run once
+    modulo the product: C big-int mulmod is sublinear in the number of
+    components, so a group of 4 costs ~2.7x one number, not 4x."""
+    x, big = vals[0], mods[0]
+    for v, n in zip(vals[1:], mods[1:]):
+        x += big * (((v - x) * pow(big, -1, n)) % n)
+        big *= n
+    return x
+
+
+def _groups(items, queue):
+    """Chunk items (largest first) into coprime groups of <= 4.
+    A shared factor inside a group splits both items on the spot."""
+    items = sorted(items, key=lambda it: it.m.bit_length(), reverse=True)
+    out = []
+    for i in range(0, len(items), 4):
+        group = items[i:i + 4]
+        changed = True
+        while changed and len(group) > 1:
+            changed = False
+            for i2 in range(len(group)):
+                for j2 in range(i2 + 1, len(group)):
+                    g = gcd(group[i2].m, group[j2].m)
+                    if g > 1:
+                        keep = []
+                        for it in group:
+                            if g < it.m and it.m % g == 0:
+                                _split_item(it, g, queue)
+                            else:
+                                keep.append(it)
+                        group = keep
+                        changed = True
+                        break
+                if changed:
+                    break
+        if group:
+            out.append(group)
+    return out
+
+
+def _pm1_chunk(items, idx, queue):
+    """One Pollard p-1 stage-1 chunk, batched over groups of 4."""
+    for group in _groups(items, queue):
+        mods = [it.m for it in group]
+        big = prod(mods)
+        acc = _crt([it.a for it in group], mods) if len(group) > 1 else group[0].a
+        acc = pow(acc, _PM1[idx], big)
+        for it in group:
+            g = gcd(acc - 1, it.m)
+            if 1 < g < it.m:
+                _split_item(it, g, queue)
+                it.m = 0  # done marker
+            elif g == it.m:
+                it.a = 1
+                it.dead = True
+            else:
+                it.a = acc % it.m
+    return [it for it in items if it.m]
+
+
+# Stage-2 segments over the primes in _GAPS (prime i is the i-th prime
+# > 1000): (first prime, its index, last index).  Segments cover
+# (4000, 12000], (12000, 30000], (30000, 60000].
+_S2 = ((4001, 382, 1269), (12007, 1270, 3076), (30011, 3077, 5888))
+_GAPS_BYTES = None
+
+
+def _stage2_segment(items, seg, queue):
+    """Pollard p-1 stage 2 over one prime segment, batched: cursor
+    x = a^q mod Prod walks the segment primes by gap powers while
+    P = prod(x - 1) accumulates; gcd(P, Prod) every 256 primes
+    extracts any item whose factor p has p-1 = (stage-1 smooth) * q."""
+    global _GAPS_BYTES
+    if _GAPS_BYTES is None:
+        _GAPS_BYTES = bytes.fromhex(_GAPS)
+    gaps_all = _GAPS_BYTES
+    first_prime, lo, hi = _S2[seg]
+    alive = []
+    for group in _groups([it for it in items if not it.dead], queue):
+        # segment-start state per item, for the both-captured fallback
+        start = {id(it): (it.a, it.x2) for it in group}
+        mods = [it.m for it in group]
+        big = prod(mods)
+        acc = _crt([it.a for it in group], mods) if len(group) > 1 else group[0].a
+        if group[0].x2 is None:
+            x = pow(acc, first_prime, big)
+            p_acc = (x - 1) % big
+            gap_bytes = gaps_all[lo:hi]
+        else:
+            x = _crt([it.x2 for it in group], mods) if len(group) > 1 else group[0].x2
+            p_acc = 1
+            gap_bytes = gaps_all[lo - 1:hi]
+        gap_pow = {}
+        done = set()
+        for step, half_gap in enumerate(gap_bytes):
+            gap = half_gap + half_gap
+            gp = gap_pow.get(gap)
+            if gp is None:
+                gp = gap_pow[gap] = pow(acc, gap, big)
+            x = x * gp % big
+            p_acc = p_acc * (x - 1) % big
+            if (step & 255) == 255 or step == len(gap_bytes) - 1:
+                if gcd(p_acc, big) > 1:
+                    keep = []
+                    for it in group:
+                        g = gcd(p_acc, it.m)
+                        if 1 < g < it.m:
+                            _split_item(it, g, queue)
+                            done.add(id(it))
+                        elif g == it.m:
+                            done.add(id(it))
+                            _stage2_fallback(it, seg, start[id(it)], queue)
+                        else:
+                            keep.append(it)
+                    group = keep
+                    if not group:
+                        break
+                    big = prod(it.m for it in group)
+                    acc %= big
+                    x %= big
+                    p_acc %= big
+                    gap_pow = {}
+        for it in group:
+            it.x2 = x % it.m
+            alive.append(it)
+    dead_items = [it for it in items if it.dead and it.m]
+    return alive + dead_items
+
+
+def _stage2_fallback(it, seg, start, queue):
+    """Both factors captured inside one stage-2 segment: rerun the
+    segment solo with a gcd per prime to isolate one factor."""
+    a, x = start
+    first_prime, lo, hi = _S2[seg]
+    if x is None:
+        x = pow(a, first_prime, it.m)
+        gap_bytes = _GAPS_BYTES[lo:hi]
+        g = gcd(x - 1, it.m)
+        if 1 < g < it.m:
+            _split_item(it, g, queue)
+            it.m = 0
+            return
+        if g == it.m:
+            it.dead = True
+            return
+    else:
+        gap_bytes = _GAPS_BYTES[lo - 1:hi]
+    gap_pow = {}
+    for half_gap in gap_bytes:
+        gap = half_gap + half_gap
+        gp = gap_pow.get(gap)
+        if gp is None:
+            gp = gap_pow[gap] = pow(a, gap, it.m)
+        x = x * gp % it.m
+        g = gcd(x - 1, it.m)
+        if 1 < g < it.m:
+            _split_item(it, g, queue)
+            it.m = 0
+            return
+        if g == it.m:
+            break
+    it.dead = True
+    it.x2 = x
+
+
+def _rho_burst(items, r_max, queue):
+    """Brent rho bursts, batched over groups of 4 sharing one walk
+    modulo the product of their remainders (same polynomial and block
+    schedule per component; hits are extracted per item and the walk
+    continues modulo the survivors' product).  Bursts start and end
+    at block boundaries, so per-item state is just (y, r) and
+    survivors can be regrouped freely between rounds."""
+    survivors = []
+    for group in _groups(items, queue):
+        mods = [it.m for it in group]
+        big = prod(mods)
+        y = _crt([it.y for it in group], mods) if len(group) > 1 else group[0].y
+        r = group[0].r
+        c = 1
+        while group and (r_max is None or r <= r_max):
+            if r > 1 << 18:  # walk ran far past expectation: restart
+                c += 1
+                y = 2
+                r = 1
+            x = y
+            left = r
+            while left >= 4:
+                y = (y * y + c) % big
+                y = (y * y + c) % big
+                y = (y * y + c) % big
+                y = (y * y + c) % big
+                left -= 4
+            for _ in range(left):
+                y = (y * y + c) % big
+            k = 0
+            q = 1
+            while k < r and group:
+                ys = y
+                steps = r - k
+                if steps > 256:
+                    steps = 256
+                for _ in range(steps // 4):
+                    y = (y * y + c) % big
+                    q = q * (x - y)
+                    y = (y * y + c) % big
+                    q = q * (x - y)
+                    y = (y * y + c) % big
+                    q = q * (x - y)
+                    y = (y * y + c) % big
+                    q = q * (x - y) % big
+                for _ in range(steps % 4):
+                    y = (y * y + c) % big
+                    q = q * (x - y) % big
+                k += steps
+                if gcd(q, big) > 1:
+                    keep = []
+                    for it in group:
+                        g = gcd(q, it.m)
+                        if 1 < g < it.m:
+                            _split_item(it, g, queue)
+                        elif g == it.m:
+                            _rho_backtrack(it, x % it.m, ys % it.m, c, queue)
+                        else:
+                            keep.append(it)
+                    group = keep
+                    if group:
+                        big = prod(it.m for it in group)
+                        y %= big
+                        x %= big
+                        q %= big
+            r <<= 1
+        for it in group:
+            it.y = y % it.m
+            it.r = r
+            survivors.append(it)
+    return survivors
+
+
+def _rho_backtrack(it, x, ys, c, queue):
+    """gcd batch captured both factors: walk ys singly to isolate one.
+    On failure restart this item solo with the next polynomial."""
+    g = 1
+    while g == 1:
+        ys = (ys * ys + c) % it.m
+        g = gcd(x - ys, it.m)
+    if 1 < g < it.m:
+        _split_item(it, g, queue)
+        it.m = 0
+        return
+    # Rare: fresh solo walk with c + 1, rho to completion.
+    it.y = 2
+    it.r = 1
+    solo = _rho_burst_c([it], c + 1, queue)
+    assert not solo
+
+
+def _rho_burst_c(items, c, queue):
+    """Solo rho to completion with a fixed polynomial constant
+    (backtrack-failure path only)."""
+    it = items[0]
+    n = it.m
+    while True:
+        y = 2
+        r = 1
+        g = 1
+        while g == 1 and r <= 1 << 18:
+            x = y
+            for _ in range(r):
+                y = (y * y + c) % n
+            k = 0
+            q = 1
+            while k < r and g == 1:
+                ys = y
+                steps = min(256, r - k)
+                for _ in range(steps):
+                    y = (y * y + c) % n
+                    q = q * (x - y) % n
+                g = gcd(q, n)
+                k += steps
+            r <<= 1
+        if g == n:
+            g = 1
+            while g == 1:
+                ys = (ys * ys + c) % n
+                g = gcd(x - ys, n)
+        if 1 < g < n:
+            _split_item(it, g, queue)
+            it.m = 0
+            return []
+        c += 1
+
+
+# Round schedule: (kind, parameter, minimum bit length to take part).
+# Cheap p-1 / stage-2 segments (batched, C pow / gap walk) alternate
+# with doubling rho bursts, so easy factors are caught by rho before
+# dearer segments and hard ones get every segment before long rho.
+_ROUNDS = (
+    ("pm1", 0, 0), ("pm1", 1, 0), ("rho", 128, 0),
+    ("pm1", 2, 36), ("rho", 512, 0),
+    ("pm1", 3, 40), ("rho", 1024, 0),
+    ("s2", 0, 40), ("rho", 2048, 0),
+    ("s2", 1, 44), ("rho", 4096, 0),
+    ("s2", 2, 48), ("rho", None, 0),
+)
+
+
+def _wave(items, queue):
+    for kind, param, min_bits in _ROUNDS:
+        if not items:
+            return
+        if kind == "rho":
+            items = _rho_burst(items, param, queue)
+        else:
+            take = [it for it in items if it.m.bit_length() >= min_bits]
+            rest = [it for it in items if it.m.bit_length() < min_bits]
+            if kind == "pm1":
+                take = _pm1_chunk(take, param, queue)
+            else:
+                take = _stage2_segment(take, param, queue)
+            items = take + rest
+    assert not items
+
 
 
 def _strip_small(n, out):
@@ -382,14 +625,20 @@ def solve(nums):
         else:
             rems = _few_trial(rems, outs)
             prime_below = 100000000  # 10000^2
+        queue = {}
         for (n, out, _), rem in zip(pending, rems):
             if rem > 1:
                 if rem < prime_below:
                     out.append(rem)
                 else:
-                    _finish(rem, out)
-            out.sort()
+                    _collect(rem, out, queue)
             results[n] = out
+        while queue:
+            items = list(queue.values())
+            queue = {}
+            _wave(items, queue)
+        for out in outs:
+            out.sort()
     return [" ".join(map(str, results[n])) for n in nums]
 
 
